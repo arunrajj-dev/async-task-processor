@@ -1,3 +1,8 @@
+import {
+  ProcessorClosedError,
+  ShutdownTimeoutError,
+} from '../errors/TaskErrors.js';
+import type { ShutdownOptions } from '../types/task.types.js';
 import { TaskEvents } from '../events/TaskEvents.js';
 import type { TaskEventMap, TaskListener } from '../events/TaskEvents.js';
 import { addAbortListener } from 'node:events';
@@ -32,6 +37,9 @@ interface RecordEntry {
   resolve: (outcome: TaskOutcome<unknown>) => void;
 }
 export class TaskProcessor {
+  #accepting = true;
+  #shutdownPromise: Promise<void> | undefined;
+  #idleWaiters = new Set<() => void>();
   #records = new Map<string, RecordEntry>();
   #queue = new TaskQueue<RecordEntry>();
   readonly #concurrency: number;
@@ -60,6 +68,8 @@ export class TaskProcessor {
     return this.#queue.size;
   }
   addTask<T>(input: TaskInput<T>): TaskHandle<T> {
+    if (!this.#accepting)
+      throw new ProcessorClosedError('Processor is shutting down');
     const id = input.id ?? randomUUID();
     if (typeof id !== 'string' || !id.trim())
       throw new TypeError('id must be a nonempty string');
@@ -155,6 +165,63 @@ export class TaskProcessor {
   get retainedCount() {
     return this.#records.size;
   }
+  get isAccepting() {
+    return this.#accepting;
+  }
+  onIdle(): Promise<void> {
+    if (this.#active === 0 && this.#queue.size === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.#idleWaiters.add(resolve);
+    });
+  }
+  #notifyIdle() {
+    if (this.#active !== 0 || this.#queue.size !== 0) return;
+    const waiters = [...this.#idleWaiters];
+    this.#idleWaiters.clear();
+    for (const waiter of waiters) waiter();
+  }
+  shutdown(options: ShutdownOptions = {}): Promise<void> {
+    if (this.#shutdownPromise) return this.#shutdownPromise;
+    if (options.deadlineMs !== undefined)
+      validateDelay(options.deadlineMs, 'deadlineMs');
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const completion = new Promise<void>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    this.#shutdownPromise = completion;
+    this.#accepting = false;
+    let settled = false;
+    let cancelDeadline = () => {};
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cancelDeadline();
+      this.#idleWaiters.delete(idle);
+      this.#events.clear();
+      if (error) reject(error);
+      else resolve();
+    };
+    const idle = () => finish();
+    if (options.deadlineMs !== undefined)
+      cancelDeadline = this.#runtime.setTimer(() => {
+        for (const record of this.#records.values())
+          this.cancel(record.id, 'Shutdown deadline exceeded');
+        finish(
+          new ShutdownTimeoutError(
+            'Shutdown deadline exceeded; task functions may still be running',
+          ),
+        );
+      }, options.deadlineMs);
+    this.#idleWaiters.add(idle);
+    if (options.cancelPending)
+      for (const record of this.#records.values())
+        if (record.metadata.status === 'pending')
+          this.cancel(record.id, 'Pending task cancelled by shutdown');
+    this.#notifyIdle();
+    this.#schedule();
+    return completion;
+  }
   #schedule() {
     if (this.#scheduled) return;
     this.#scheduled = true;
@@ -169,6 +236,7 @@ export class TaskProcessor {
         record.metadata.startedAt = this.#runtime.now();
         void this.#run(record);
       }
+      this.#notifyIdle();
     });
   }
   async #run(record: RecordEntry) {
@@ -235,6 +303,7 @@ export class TaskProcessor {
       record.slotHeld = false;
       this.#active--;
       this.#schedule();
+      this.#notifyIdle();
     }
   }
   #terminal(record: RecordEntry) {

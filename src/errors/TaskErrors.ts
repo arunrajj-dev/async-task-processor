@@ -19,3 +19,10 @@ export class TaskTimeoutError extends Error {
 export class TaskCancelledError extends Error {
   override name = 'TaskCancelledError';
 }
+
+export class ProcessorClosedError extends Error {
+  override name = 'ProcessorClosedError';
+}
+export class ShutdownTimeoutError extends Error {
+  override name = 'ShutdownTimeoutError';
+}

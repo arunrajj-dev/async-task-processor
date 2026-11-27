@@ -50,3 +50,8 @@ export interface ProcessorOptions {
   runtime?: Partial<Runtime>;
   concurrency?: number;
 }
+
+export interface ShutdownOptions {
+  cancelPending?: boolean;
+  deadlineMs?: number;
+}

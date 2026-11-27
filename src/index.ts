@@ -10,3 +10,8 @@ export { TaskTimeoutError } from './errors/TaskErrors.js';
 export { TaskCancelledError } from './errors/TaskErrors.js';
 
 export type { TaskEventMap, TaskListener } from './events/TaskEvents.js';
+
+export {
+  ProcessorClosedError,
+  ShutdownTimeoutError,
+} from './errors/TaskErrors.js';
