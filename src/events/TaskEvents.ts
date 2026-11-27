@@ -36,7 +36,8 @@ export class TaskEvents {
     this.#listeners.set(event, listeners);
     return () => {
       listeners.delete(wrapped);
-      if (listeners.size === 0) this.#listeners.delete(event);
+      if (listeners.size === 0 && this.#listeners.get(event) === listeners)
+        this.#listeners.delete(event);
     };
   }
   emit<K extends keyof TaskEventMap>(event: K, payload: TaskEventMap[K]): void {

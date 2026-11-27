@@ -85,3 +85,33 @@ test('started listener may cancel before execute is invoked', async () => {
   assert.equal(result.status, 'cancelled');
   assert.equal(calls, 0);
 });
+
+test('old unsubscribe cannot delete a replacement event subscription', async () => {
+  const p = new TaskProcessor();
+  const off = p.on('task:queued', () => {});
+  await p.shutdown();
+  // shutdown clears the old listener set; registering afterward creates a new set.
+  let calls = 0;
+  p.on('task:queued', () => {
+    calls++;
+  });
+  off();
+  off();
+  // Exercise the same event container directly because a closed processor rejects producers.
+  const { TaskEvents } = await import('../src/events/TaskEvents.js');
+  const events = new TaskEvents();
+  const stale = events.on('task:queued', () => {});
+  events.clear();
+  events.on('task:queued', () => {
+    calls++;
+  });
+  stale();
+  stale();
+  events.emit('task:queued', {
+    id: 'new',
+    status: 'pending',
+    attempts: 0,
+    createdAt: 0,
+  });
+  assert.equal(calls, 1);
+});
