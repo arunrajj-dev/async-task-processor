@@ -1,3 +1,4 @@
+import type { RetryOptions } from '../retry/retryPolicy.js';
 export type TaskStatus =
   'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 export interface SerializedError {
@@ -9,6 +10,7 @@ export interface TaskContext {
   readonly attempt: number;
 }
 export interface TaskInput<T> {
+  retry?: RetryOptions;
   id?: string;
   name?: string;
   execute: (context: TaskContext) => Promise<T>;
@@ -26,6 +28,11 @@ export interface TaskMetadata {
   status: TaskStatus;
 }
 
+export interface Runtime {
+  delay: (ms: number, signal: AbortSignal) => Promise<void>;
+  random: () => number;
+}
 export interface ProcessorOptions {
+  runtime?: Partial<Runtime>;
   concurrency?: number;
 }

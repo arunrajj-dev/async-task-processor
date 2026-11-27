@@ -1,14 +1,20 @@
+import { delay } from '../utils/delay.js';
+import { retryPolicy, retryDelay } from '../retry/retryPolicy.js';
+import type { RetryPolicy } from '../retry/retryPolicy.js';
 import { randomUUID } from 'node:crypto';
 import { TaskQueue } from './TaskQueue.js';
 import { DuplicateTaskError, serializeError } from '../errors/TaskErrors.js';
 import type {
   ProcessorOptions,
+  Runtime,
   TaskInput,
   TaskOutcome,
   TaskHandle,
   TaskMetadata,
 } from '../types/task.types.js';
 interface RecordEntry {
+  policy: RetryPolicy;
+  attempt: number;
   id: string;
   input: TaskInput<unknown>;
   metadata: TaskMetadata;
@@ -19,11 +25,13 @@ export class TaskProcessor {
   #records = new Map<string, RecordEntry>();
   #queue = new TaskQueue<RecordEntry>();
   readonly #concurrency: number;
+  readonly #runtime: Runtime;
   constructor(options: ProcessorOptions = {}) {
     const concurrency = options.concurrency ?? 1;
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new RangeError('concurrency must be a positive safe integer');
     this.#concurrency = concurrency;
+    this.#runtime = { delay, random: Math.random, ...options.runtime };
   }
   #active = 0;
   #scheduled = false;
@@ -51,6 +59,8 @@ export class TaskProcessor {
       ...(input.name === undefined ? {} : { name: input.name }),
     };
     const record: RecordEntry = {
+      policy: retryPolicy(input.retry),
+      attempt: 0,
       id,
       input,
       metadata,
@@ -85,11 +95,27 @@ export class TaskProcessor {
   }
   async #run(record: RecordEntry) {
     try {
-      const value = await record.input.execute({
-        signal: record.controller.signal,
-        attempt: 1,
-      });
-      this.#finish(record, { id: record.id, status: 'completed', value });
+      for (let attempt = 1; attempt <= record.policy.maxAttempts; attempt++) {
+        record.attempt = attempt;
+        try {
+          const value = await record.input.execute({
+            signal: record.controller.signal,
+            attempt,
+          });
+          this.#finish(record, { id: record.id, status: 'completed', value });
+          return;
+        } catch (error) {
+          if (
+            attempt === record.policy.maxAttempts ||
+            !record.policy.shouldRetry(error, attempt)
+          )
+            throw error;
+          await this.#runtime.delay(
+            retryDelay(record.policy, attempt, this.#runtime.random),
+            record.controller.signal,
+          );
+        }
+      }
     } catch (error) {
       this.#finish(record, {
         id: record.id,
