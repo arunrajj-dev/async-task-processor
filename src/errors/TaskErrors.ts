@@ -15,3 +15,7 @@ export function serializeError(error: unknown): SerializedError {
 export class TaskTimeoutError extends Error {
   override name = 'TaskTimeoutError';
 }
+
+export class TaskCancelledError extends Error {
+  override name = 'TaskCancelledError';
+}

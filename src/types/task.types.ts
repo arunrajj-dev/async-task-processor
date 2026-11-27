@@ -13,6 +13,7 @@ export interface TaskContext {
 export interface TaskInput<T> {
   retry?: RetryOptions;
   timeoutMs?: number;
+  signal?: AbortSignal;
   id?: string;
   name?: string;
   execute: (context: TaskContext) => Promise<T>;
@@ -22,6 +23,7 @@ export type TaskOutcome<T> =
   | { id: string; status: 'failed' | 'cancelled'; error: SerializedError };
 export interface TaskHandle<T> {
   readonly id: string;
+  cancel: (reason?: string) => boolean;
   readonly completion: Promise<TaskOutcome<T>>;
 }
 export interface TaskMetadata {

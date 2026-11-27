@@ -1,3 +1,5 @@
+import { addAbortListener } from 'node:events';
+import { TaskCancelledError } from '../errors/TaskErrors.js';
 import { setTimer } from '../timeout/timeout.js';
 import { validateDelay } from '../utils/delay.js';
 import { TaskTimeoutError } from '../errors/TaskErrors.js';
@@ -16,6 +18,8 @@ import type {
   TaskMetadata,
 } from '../types/task.types.js';
 interface RecordEntry {
+  token: symbol;
+  disposeExternal: () => void;
   cancelTimeout: () => void;
   slotHeld: boolean;
   policy: RetryPolicy;
@@ -70,7 +74,10 @@ export class TaskProcessor {
       status: 'pending',
       ...(input.name === undefined ? {} : { name: input.name }),
     };
+    const token = Symbol(id);
     const record: RecordEntry = {
+      token,
+      disposeExternal: () => {},
       cancelTimeout: () => {},
       slotHeld: false,
       policy: retryPolicy(input.retry),
@@ -83,11 +90,38 @@ export class TaskProcessor {
     };
     this.#records.set(id, record);
     this.#queue.enqueue(record);
+    if (input.signal) {
+      if (input.signal.aborted) this.cancel(id, 'External signal aborted');
+      else {
+        const listener = addAbortListener(input.signal, () => {
+          this.cancel(id, 'External signal aborted');
+        });
+        record.disposeExternal = () => listener[Symbol.dispose]();
+      }
+    }
     this.#schedule();
     return Object.freeze({
       id,
       completion: completion as Promise<TaskOutcome<T>>,
+      cancel: (reason?: string) =>
+        this.#records.get(id)?.token === token
+          ? this.cancel(id, reason)
+          : false,
     });
+  }
+  cancel(id: string, reason = 'Task cancelled'): boolean {
+    const record = this.#records.get(id);
+    if (!record || this.#terminal(record)) return false;
+    this.#queue.remove(id);
+    const error = new TaskCancelledError(reason);
+    this.#finish(record, {
+      id,
+      status: 'cancelled',
+      error: serializeError(error),
+    });
+    record.controller.abort(error);
+    this.#schedule();
+    return true;
   }
   getTask(id: string): Readonly<TaskMetadata> | undefined {
     const record = this.#records.get(id);
@@ -168,6 +202,7 @@ export class TaskProcessor {
   #finish(record: RecordEntry, outcome: TaskOutcome<unknown>) {
     if (this.#terminal(record)) return;
     record.cancelTimeout();
+    record.disposeExternal();
     record.metadata.status = outcome.status;
     record.resolve(outcome);
   }
