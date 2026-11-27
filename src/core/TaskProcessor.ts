@@ -23,7 +23,6 @@ interface RecordEntry {
   cancelTimeout: () => void;
   slotHeld: boolean;
   policy: RetryPolicy;
-  attempt: number;
   id: string;
   input: TaskInput<unknown>;
   metadata: TaskMetadata;
@@ -44,6 +43,7 @@ export class TaskProcessor {
       delay,
       setTimer,
       random: Math.random,
+      now: Date.now,
       ...options.runtime,
     };
   }
@@ -72,6 +72,8 @@ export class TaskProcessor {
     const metadata: TaskMetadata = {
       id,
       status: 'pending',
+      createdAt: this.#runtime.now(),
+      attempts: 0,
       ...(input.name === undefined ? {} : { name: input.name }),
     };
     const token = Symbol(id);
@@ -81,7 +83,6 @@ export class TaskProcessor {
       cancelTimeout: () => {},
       slotHeld: false,
       policy: retryPolicy(input.retry),
-      attempt: 0,
       id,
       input,
       metadata,
@@ -127,6 +128,19 @@ export class TaskProcessor {
     const record = this.#records.get(id);
     return record ? Object.freeze({ ...record.metadata }) : undefined;
   }
+  removeTask(id: string): boolean {
+    const record = this.#records.get(id);
+    if (!record || !this.#terminal(record) || record.slotHeld) return false;
+    return this.#records.delete(id);
+  }
+  clearFinished(): number {
+    let removed = 0;
+    for (const id of this.#records.keys()) if (this.removeTask(id)) removed++;
+    return removed;
+  }
+  get retainedCount() {
+    return this.#records.size;
+  }
   #schedule() {
     if (this.#scheduled) return;
     this.#scheduled = true;
@@ -138,6 +152,7 @@ export class TaskProcessor {
         this.#active++;
         record.slotHeld = true;
         record.metadata.status = 'running';
+        record.metadata.startedAt = this.#runtime.now();
         void this.#run(record);
       }
     });
@@ -159,7 +174,7 @@ export class TaskProcessor {
       }
       for (let attempt = 1; attempt <= record.policy.maxAttempts; attempt++) {
         if (this.#terminal(record)) return;
-        record.attempt = attempt;
+        record.metadata.attempts = attempt;
         try {
           const value = await record.input.execute({
             signal: record.controller.signal,
@@ -204,6 +219,17 @@ export class TaskProcessor {
     record.cancelTimeout();
     record.disposeExternal();
     record.metadata.status = outcome.status;
-    record.resolve(outcome);
+    const completedAt = this.#runtime.now();
+    record.metadata.completedAt = completedAt;
+    record.metadata.durationMs =
+      record.metadata.startedAt === undefined
+        ? 0
+        : Math.max(0, completedAt - record.metadata.startedAt);
+    if (outcome.status === 'completed') record.metadata.result = outcome.value;
+    else {
+      Object.freeze(outcome.error);
+      record.metadata.error = outcome.error;
+    }
+    record.resolve(Object.freeze(outcome));
   }
 }

@@ -27,12 +27,20 @@ export interface TaskHandle<T> {
   readonly completion: Promise<TaskOutcome<T>>;
 }
 export interface TaskMetadata {
+  createdAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+  attempts: number;
+  result?: unknown;
+  error?: SerializedError;
   id: string;
   name?: string;
   status: TaskStatus;
 }
 
 export interface Runtime {
+  now: () => number;
   setTimer: SetTimer;
   delay: (ms: number, signal: AbortSignal) => Promise<void>;
   random: () => number;
