@@ -1,0 +1,27 @@
+export type TaskStatus =
+  'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+export interface SerializedError {
+  name: string;
+  message: string;
+}
+export interface TaskContext {
+  readonly signal: AbortSignal;
+  readonly attempt: number;
+}
+export interface TaskInput<T> {
+  id?: string;
+  name?: string;
+  execute: (context: TaskContext) => Promise<T>;
+}
+export type TaskOutcome<T> =
+  | { id: string; status: 'completed'; value: T }
+  | { id: string; status: 'failed' | 'cancelled'; error: SerializedError };
+export interface TaskHandle<T> {
+  readonly id: string;
+  readonly completion: Promise<TaskOutcome<T>>;
+}
+export interface TaskMetadata {
+  id: string;
+  name?: string;
+  status: TaskStatus;
+}
