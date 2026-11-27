@@ -4,3 +4,5 @@ export type * from './types/task.types.js';
 
 export { delay } from './utils/delay.js';
 export type { RetryOptions } from './retry/retryPolicy.js';
+
+export { TaskTimeoutError } from './errors/TaskErrors.js';

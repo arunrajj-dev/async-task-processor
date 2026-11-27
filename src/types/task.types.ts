@@ -1,3 +1,4 @@
+import type { SetTimer } from '../timeout/timeout.js';
 import type { RetryOptions } from '../retry/retryPolicy.js';
 export type TaskStatus =
   'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -11,6 +12,7 @@ export interface TaskContext {
 }
 export interface TaskInput<T> {
   retry?: RetryOptions;
+  timeoutMs?: number;
   id?: string;
   name?: string;
   execute: (context: TaskContext) => Promise<T>;
@@ -29,6 +31,7 @@ export interface TaskMetadata {
 }
 
 export interface Runtime {
+  setTimer: SetTimer;
   delay: (ms: number, signal: AbortSignal) => Promise<void>;
   random: () => number;
 }

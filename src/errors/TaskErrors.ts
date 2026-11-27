@@ -11,3 +11,7 @@ export function serializeError(error: unknown): SerializedError {
     return { name: 'Error', message: 'Unserializable error' };
   }
 }
+
+export class TaskTimeoutError extends Error {
+  override name = 'TaskTimeoutError';
+}

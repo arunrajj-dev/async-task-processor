@@ -1,3 +1,6 @@
+import { setTimer } from '../timeout/timeout.js';
+import { validateDelay } from '../utils/delay.js';
+import { TaskTimeoutError } from '../errors/TaskErrors.js';
 import { delay } from '../utils/delay.js';
 import { retryPolicy, retryDelay } from '../retry/retryPolicy.js';
 import type { RetryPolicy } from '../retry/retryPolicy.js';
@@ -13,6 +16,8 @@ import type {
   TaskMetadata,
 } from '../types/task.types.js';
 interface RecordEntry {
+  cancelTimeout: () => void;
+  slotHeld: boolean;
   policy: RetryPolicy;
   attempt: number;
   id: string;
@@ -31,7 +36,12 @@ export class TaskProcessor {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new RangeError('concurrency must be a positive safe integer');
     this.#concurrency = concurrency;
-    this.#runtime = { delay, random: Math.random, ...options.runtime };
+    this.#runtime = {
+      delay,
+      setTimer,
+      random: Math.random,
+      ...options.runtime,
+    };
   }
   #active = 0;
   #scheduled = false;
@@ -49,6 +59,8 @@ export class TaskProcessor {
       throw new TypeError('execute must be a function');
     if (this.#records.has(id))
       throw new DuplicateTaskError(`Task already exists: ${id}`);
+    if (input.timeoutMs !== undefined)
+      validateDelay(input.timeoutMs, 'timeoutMs');
     let resolve!: (value: TaskOutcome<unknown>) => void;
     const completion = new Promise<TaskOutcome<unknown>>((done) => {
       resolve = done;
@@ -59,6 +71,8 @@ export class TaskProcessor {
       ...(input.name === undefined ? {} : { name: input.name }),
     };
     const record: RecordEntry = {
+      cancelTimeout: () => {},
+      slotHeld: false,
       policy: retryPolicy(input.retry),
       attempt: 0,
       id,
@@ -88,6 +102,7 @@ export class TaskProcessor {
         const record = this.#queue.dequeue();
         if (!record) break;
         this.#active++;
+        record.slotHeld = true;
         record.metadata.status = 'running';
         void this.#run(record);
       }
@@ -95,7 +110,21 @@ export class TaskProcessor {
   }
   async #run(record: RecordEntry) {
     try {
+      if (record.input.timeoutMs !== undefined) {
+        record.cancelTimeout = this.#runtime.setTimer(() => {
+          const error = new TaskTimeoutError(
+            `Task exceeded ${record.input.timeoutMs}ms active budget`,
+          );
+          this.#finish(record, {
+            id: record.id,
+            status: 'failed',
+            error: serializeError(error),
+          });
+          record.controller.abort(error);
+        }, record.input.timeoutMs);
+      }
       for (let attempt = 1; attempt <= record.policy.maxAttempts; attempt++) {
+        if (this.#terminal(record)) return;
         record.attempt = attempt;
         try {
           const value = await record.input.execute({
@@ -105,6 +134,7 @@ export class TaskProcessor {
           this.#finish(record, { id: record.id, status: 'completed', value });
           return;
         } catch (error) {
+          if (this.#terminal(record)) return;
           if (
             attempt === record.policy.maxAttempts ||
             !record.policy.shouldRetry(error, attempt)
@@ -123,11 +153,21 @@ export class TaskProcessor {
         error: serializeError(error),
       });
     } finally {
+      record.cancelTimeout();
+      record.slotHeld = false;
       this.#active--;
       this.#schedule();
     }
   }
+  #terminal(record: RecordEntry) {
+    return (
+      record.metadata.status !== 'pending' &&
+      record.metadata.status !== 'running'
+    );
+  }
   #finish(record: RecordEntry, outcome: TaskOutcome<unknown>) {
+    if (this.#terminal(record)) return;
+    record.cancelTimeout();
     record.metadata.status = outcome.status;
     record.resolve(outcome);
   }
