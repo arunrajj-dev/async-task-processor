@@ -1,3 +1,5 @@
+import { TaskEvents } from '../events/TaskEvents.js';
+import type { TaskEventMap, TaskListener } from '../events/TaskEvents.js';
 import { addAbortListener } from 'node:events';
 import { TaskCancelledError } from '../errors/TaskErrors.js';
 import { setTimer } from '../timeout/timeout.js';
@@ -34,11 +36,13 @@ export class TaskProcessor {
   #queue = new TaskQueue<RecordEntry>();
   readonly #concurrency: number;
   readonly #runtime: Runtime;
+  readonly #events: TaskEvents;
   constructor(options: ProcessorOptions = {}) {
     const concurrency = options.concurrency ?? 1;
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new RangeError('concurrency must be a positive safe integer');
     this.#concurrency = concurrency;
+    this.#events = new TaskEvents(options.onListenerError);
     this.#runtime = {
       delay,
       setTimer,
@@ -91,7 +95,8 @@ export class TaskProcessor {
     };
     this.#records.set(id, record);
     this.#queue.enqueue(record);
-    if (input.signal) {
+    this.#events.emit('task:queued', this.#snapshot(record));
+    if (input.signal && !this.#terminal(record)) {
       if (input.signal.aborted) this.cancel(id, 'External signal aborted');
       else {
         const listener = addAbortListener(input.signal, () => {
@@ -110,6 +115,15 @@ export class TaskProcessor {
           : false,
     });
   }
+  on<K extends keyof TaskEventMap>(
+    event: K,
+    listener: TaskListener<K>,
+  ): () => void {
+    return this.#events.on(event, listener);
+  }
+  #snapshot(record: RecordEntry): Readonly<TaskMetadata> {
+    return Object.freeze({ ...record.metadata });
+  }
   cancel(id: string, reason = 'Task cancelled'): boolean {
     const record = this.#records.get(id);
     if (!record || this.#terminal(record)) return false;
@@ -126,7 +140,7 @@ export class TaskProcessor {
   }
   getTask(id: string): Readonly<TaskMetadata> | undefined {
     const record = this.#records.get(id);
-    return record ? Object.freeze({ ...record.metadata }) : undefined;
+    return record ? this.#snapshot(record) : undefined;
   }
   removeTask(id: string): boolean {
     const record = this.#records.get(id);
@@ -175,6 +189,8 @@ export class TaskProcessor {
       for (let attempt = 1; attempt <= record.policy.maxAttempts; attempt++) {
         if (this.#terminal(record)) return;
         record.metadata.attempts = attempt;
+        this.#events.emit('task:started', this.#snapshot(record));
+        if (this.#terminal(record)) return;
         try {
           const value = await record.input.execute({
             signal: record.controller.signal,
@@ -189,10 +205,23 @@ export class TaskProcessor {
             !record.policy.shouldRetry(error, attempt)
           )
             throw error;
-          await this.#runtime.delay(
-            retryDelay(record.policy, attempt, this.#runtime.random),
-            record.controller.signal,
+          if (this.#terminal(record)) return;
+          const delayMs = retryDelay(
+            record.policy,
+            attempt,
+            this.#runtime.random,
           );
+          this.#events.emit(
+            'task:retrying',
+            Object.freeze({
+              task: this.#snapshot(record),
+              nextAttempt: attempt + 1,
+              delayMs,
+              error: Object.freeze(serializeError(error)),
+            }),
+          );
+          if (this.#terminal(record)) return;
+          await this.#runtime.delay(delayMs, record.controller.signal);
         }
       }
     } catch (error) {
@@ -231,5 +260,6 @@ export class TaskProcessor {
       record.metadata.error = outcome.error;
     }
     record.resolve(Object.freeze(outcome));
+    this.#events.emit(`task:${outcome.status}`, this.#snapshot(record));
   }
 }

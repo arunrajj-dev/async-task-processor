@@ -46,6 +46,7 @@ export interface Runtime {
   random: () => number;
 }
 export interface ProcessorOptions {
+  onListenerError?: (error: unknown) => void | Promise<void>;
   runtime?: Partial<Runtime>;
   concurrency?: number;
 }

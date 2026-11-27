@@ -8,3 +8,5 @@ export type { RetryOptions } from './retry/retryPolicy.js';
 export { TaskTimeoutError } from './errors/TaskErrors.js';
 
 export { TaskCancelledError } from './errors/TaskErrors.js';
+
+export type { TaskEventMap, TaskListener } from './events/TaskEvents.js';
