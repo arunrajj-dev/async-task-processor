@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { TaskQueue } from './TaskQueue.js';
 import { DuplicateTaskError, serializeError } from '../errors/TaskErrors.js';
 import type {
+  ProcessorOptions,
   TaskInput,
   TaskOutcome,
   TaskHandle,
@@ -17,6 +18,13 @@ interface RecordEntry {
 export class TaskProcessor {
   #records = new Map<string, RecordEntry>();
   #queue = new TaskQueue<RecordEntry>();
+  readonly #concurrency: number;
+  constructor(options: ProcessorOptions = {}) {
+    const concurrency = options.concurrency ?? 1;
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1)
+      throw new RangeError('concurrency must be a positive safe integer');
+    this.#concurrency = concurrency;
+  }
   #active = 0;
   #scheduled = false;
   get activeCount() {
@@ -66,7 +74,7 @@ export class TaskProcessor {
     this.#scheduled = true;
     queueMicrotask(() => {
       this.#scheduled = false;
-      while (this.#active < 1) {
+      while (this.#active < this.#concurrency) {
         const record = this.#queue.dequeue();
         if (!record) break;
         this.#active++;

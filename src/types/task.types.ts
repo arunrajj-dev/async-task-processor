@@ -25,3 +25,7 @@ export interface TaskMetadata {
   name?: string;
   status: TaskStatus;
 }
+
+export interface ProcessorOptions {
+  concurrency?: number;
+}
