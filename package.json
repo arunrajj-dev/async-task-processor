@@ -1,0 +1,31 @@
+{
+  "name": "async-task-processor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-process async task processor with bounded concurrency and cooperative cancellation",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "exports": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --unhandled-rejections=strict --test dist/tests/*.test.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "examples": "npm run build && node scripts/run-examples.js",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run examples"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}
