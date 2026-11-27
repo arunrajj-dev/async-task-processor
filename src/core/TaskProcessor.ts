@@ -98,7 +98,7 @@ export class TaskProcessor {
       slotHeld: false,
       policy: retryPolicy(input.retry),
       id,
-      input,
+      input: Object.freeze({ ...input }),
       metadata,
       controller: new AbortController(),
       resolve,
